@@ -1,5 +1,5 @@
 [Unit]
-Description=Hand Nudge reminders to ntfy every hour
+Description=Keep Nudge reminders scheduled, at login and every hour
 
 [Timer]
 OnCalendar=hourly

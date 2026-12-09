@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Nudge
-Comment=Reminders in plain words, sent to your phone through ntfy
-Comment[da]=Påmindelser med almindelige ord, sendt til din telefon via ntfy
+Comment=Reminders in plain words, on this computer or your phone
+Comment[da]=Påmindelser med almindelige ord, på denne computer eller din telefon
 Exec=nudge open
 Icon=nudge
 Terminal=false

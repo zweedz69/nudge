@@ -1,30 +1,43 @@
 # Nudge
 
-Reminders in plain words, sent to your phone through [ntfy](https://ntfy.sh).
+Reminders in plain words, shown on this computer, sent to your phone through [ntfy](https://ntfy.sh), or both.
 
 ![Nudge](docs/screenshot.png)
 
 Say what and when ("tomorrow at 8am", "in 20 minutes", "December 3rd at 2am"). Nudge shows what it understood
-before anything is added, keeps the reminder on this computer, and schedules a notification for that moment on
-your ntfy topic. Check a reminder off once you've seen to it; remove one and its notification is cancelled.
+before anything is added, keeps the reminder on this computer, and notifies you at that moment. Check a reminder
+off once you've seen to it; remove one and its notification is cancelled. The times are read in English, whatever
+language the window is in.
 
-## Setting up ntfy
+`Ctrl+,` chooses how you are notified. Out of the box it is on this computer only, with no ntfy and no account.
 
-Press `Ctrl+,` and give the server (`https://ntfy.sh`, or your own), a topic, and an access token if the server
-asks for one. Subscribe to the same topic in the ntfy app on your phone. "Send a test" tells you whether it works.
-On a public server the topic name is the only secret, so pick one nobody would guess.
+## On this computer
+
+Each reminder gets a systemd user timer for its moment, which shows a desktop notification whether or not the
+window is open. Nothing of Nudge stays running in between.
+
+Those timers don't outlive a logout or reboot. They are set again the next time Nudge runs: when you open it, or
+by `nudge-sync.timer`, which runs `nudge sync` shortly after login and every hour. Enable that once, and a
+reminder that came due while the computer was off shows as "Missed reminder" when it is back:
+
+```sh
+systemctl --user enable --now nudge-sync.timer
+```
+
+## Through ntfy
+
+Give the server (`https://ntfy.sh`, or your own), a topic, and an access token if the server asks for one, and
+subscribe to the same topic in the ntfy app on your phone. "Send a test" tells you whether it works. On a public
+server the topic name is the only secret, so pick one nobody would guess. Leave the topic empty for no ntfy.
 
 Two things about ntfy shape how Nudge works:
 
 - **It schedules three days ahead at most** (the server's `message-delay-limit`). A reminder further out waits on
-  this computer and is handed over once it is in range, by the window or by `nudge-sync.timer`, a systemd user
-  timer that runs `nudge sync` every hour. Enable it once with `systemctl --user enable --now nudge-sync.timer`.
-  The computer has to be on at some point in the three days before the reminder for it to arrive on time. If your
+  this computer and is handed over once it is in range, by the window or by `nudge-sync.timer` above. The
+  computer has to be on at some point in the three days before the reminder for it to arrive on time. If your
   server allows more, set `"delay_limit_hours"` in `~/.config/nudge/config.json`.
 - **Cancelling a scheduled notification needs ntfy 2.16 or newer.** On an older server Nudge says that the
   notification may still arrive.
-
-The times are read in English, whatever language the window is in.
 
 ## Shortcuts
 
@@ -36,7 +49,7 @@ The times are read in English, whatever language the window is in.
 | `Ctrl+R` | Remove the reminder and cancel its notification |
 | `Ctrl+H` | Show or hide what's done |
 | `Ctrl+N` | Write a new reminder |
-| `Ctrl+,` | Set the ntfy server and topic |
+| `Ctrl+,` | Choose how you are notified |
 | `F1` | Show or hide the shortcuts |
 | `Ctrl+Q` | Quit |
 
@@ -49,13 +62,14 @@ nudge add "Water the plants" --when "tomorrow at 8am"
 nudge list            # --all includes the done ones
 nudge done <id>
 nudge rm <id>
-nudge sync
+nudge sync            # set this computer's timers, hand reminders to ntfy
+nudge notify          # show the desktop notification of what is due
 ```
 
 ## Files
 
 - `~/.local/share/nudge/reminders.json`: the reminders.
-- `~/.config/nudge/config.json`: the server, topic and token, readable by you only.
+- `~/.config/nudge/config.json`: how you are notified, and the ntfy server, topic and token; readable by you only.
 
 ## Building
 

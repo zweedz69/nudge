@@ -1,5 +1,10 @@
 #include "backend.h"
 
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDir>
 #include <QEventLoopLocker>
 #include <QFile>
@@ -8,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QProcess>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -92,6 +98,7 @@ void Backend::loadSettings() {
     m_server = config.value("server").toString();
     m_topic = config.value("topic").toString();
     m_token = config.value("token").toString();
+    m_local = config.value("local").toBool(true);
     // For a server whose message-delay-limit isn't the default three days.
     if (const double hours = config.value("delay_limit_hours").toDouble(); hours > 0)
         m_delayLimit = qint64(hours * 3600);
@@ -156,12 +163,14 @@ QVariantList Backend::reminders() const {
     QVariantList list;
     for (const Reminder &reminder : shown) {
         const bool due = reminder.when <= now;
-        const QString status = reminder.done                ? "done"
-                               : reminder.sent              ? (due ? "due" : "scheduled")
-                               : !reminder.error.isEmpty()  ? "error"
-                               : !configured()              ? "unconfigured"
-                               : due                        ? "due"
-                                                            : "waiting";
+        const bool ntfy = configured();
+        const QString status = reminder.done                                        ? "done"
+                               : ntfy && !reminder.sent && !reminder.error.isEmpty() ? "error"
+                               : due                                                 ? "due"
+                               : silent()                                            ? "unconfigured"
+                               : ntfy && reminder.sent                               ? (local() ? "both" : "scheduled")
+                               : ntfy                                                ? (local() ? "localWaiting" : "waiting")
+                                                                                     : "local";
         list << QVariantMap{{"id", reminder.id},
                             {"text", reminder.text},
                             {"when", double(reminder.when.toMSecsSinceEpoch())},
@@ -200,6 +209,8 @@ void Backend::setDone(const QString &id, bool done) {
                 reminder.error.clear();
             }
     });
+    if (done)
+        disarm(id);
     sync(false);
 }
 
@@ -212,6 +223,7 @@ void Backend::remove(const QString &id) {
                 reminder.error.clear();
             }
     });
+    disarm(id);
     sync(false);
 }
 
@@ -223,16 +235,19 @@ void Backend::setNotice(const QString &kind, const QString &detail) {
 
 void Backend::dismissNotice() { setNotice({}); }
 
-QString Backend::saveSettings(const QString &server, const QString &topic, const QString &token) {
+QString Backend::saveSettings(const QString &server, const QString &topic, const QString &token, bool local) {
     QString address = server.trimmed();
     while (address.endsWith('/'))
         address.chop(1);
-    const QUrl url(address, QUrl::StrictMode);
-    if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty())
-        return "server";
-    static const QRegularExpression topicName("^[-_A-Za-z0-9]{1,64}$");
-    if (!topicName.match(topic.trimmed()).hasMatch())
-        return "topic";
+    // With no topic there is no ntfy, and the server isn't looked at.
+    if (!topic.trimmed().isEmpty()) {
+        const QUrl url(address, QUrl::StrictMode);
+        if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty())
+            return "server";
+        static const QRegularExpression topicName("^[-_A-Za-z0-9]{1,64}$");
+        if (!topicName.match(topic.trimmed()).hasMatch())
+            return "topic";
+    }
 
     QFile existing(m_configFile);
     QJsonObject config;
@@ -241,6 +256,7 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
     config["server"] = address;
     config["topic"] = topic.trimmed();
     config["token"] = token.trimmed();
+    config["local"] = local;
     QDir().mkpath(QFileInfo(m_configFile).absolutePath());
     QSaveFile file(m_configFile);
     file.setDirectWriteFallback(false);
@@ -268,6 +284,10 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
     m_server = address;
     m_topic = topic.trimmed();
     m_token = token.trimmed();
+    if (m_local && !local)
+        for (const Reminder &reminder : m_items)
+            disarm(reminder.id);
+    m_local = local;
     emit settingsChanged();
     if (moved) {
         const QDateTime now = QDateTime::currentDateTime();
@@ -294,6 +314,8 @@ QNetworkRequest Backend::request(const QString &path) const {
 
 void Backend::sync(bool retryFailed) {
     const QDateTime now = QDateTime::currentDateTime();
+    notifyDue();
+    armLocal();
 
     // A removed reminder ntfy never held, or has already delivered, is gone.
     auto finishedWith = [&](const Reminder &reminder) {
@@ -404,4 +426,138 @@ void Backend::sendTest() {
         if (!busy())
             emit idle();
     });
+}
+
+void Backend::useDesktop(const QString &systemdRun, const QString &systemctl, Notifier notifier) {
+    m_desktop = true;
+    m_systemdRun = systemdRun;
+    m_systemctl = systemctl;
+    m_notifier = notifier;
+    if (!m_notifier)
+        m_notifier = [this](const QString &title, const QString &body, std::function<void(const QString &)> done) {
+        QDBusMessage notify = QDBusMessage::createMethodCall("org.freedesktop.Notifications",
+                                                             "/org/freedesktop/Notifications",
+                                                             "org.freedesktop.Notifications", "Notify");
+        // A reminder stays up until it is dismissed: a timeout of 0 never expires.
+        notify << "Nudge" << uint(0) << "nudge" << title << body << QStringList()
+               << QVariantMap{{"desktop-entry", "nudge"}} << int(0);
+        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(notify, 5000), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, done] {
+            watcher->deleteLater();
+            const QDBusPendingReply<uint> reply = *watcher;
+            done(reply.isError() ? reply.error().message() : QString());
+        });
+        };
+    emit settingsChanged();
+    emit remindersChanged();
+}
+
+void Backend::settled() {
+    --m_working;
+    if (!busy())
+        emit idle();
+}
+
+void Backend::run(const QString &program, const QStringList &arguments,
+                  std::function<void(int, const QString &)> done) {
+    ++m_working;
+    auto hold = m_holdsAppOpen ? std::make_shared<QEventLoopLocker>() : nullptr;
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::finished, this, [this, process, done, hold](int exitCode, QProcess::ExitStatus status) {
+        process->deleteLater();
+        done(status == QProcess::NormalExit ? exitCode : -1, QString::fromUtf8(process->readAllStandardError()));
+        settled();
+    });
+    // A program that isn't there never finishes; it only fails to start.
+    connect(process, &QProcess::errorOccurred, this, [this, process, done, hold](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        process->deleteLater();
+        done(-1, process->errorString());
+        settled();
+    });
+    process->start(program, arguments);
+}
+
+// One systemd user timer per reminder to come, named after it, that runs
+// `nudge notify` at its moment. systemd is what waits, so nothing of Nudge
+// has to stay running. The timers don't outlive a logout; whatever runs next
+// (the window, or `nudge sync` from nudge-sync.timer) sets them again, and
+// notifyDue() shows what came due in between.
+void Backend::armLocal() {
+    if (!local())
+        return;
+    const QDateTime now = QDateTime::currentDateTime();
+    for (const Reminder &reminder : m_items) {
+        if (!wanted(reminder) || reminder.notified || reminder.when <= now || m_armed.contains(reminder.id))
+            continue;
+        m_armed << reminder.id;
+        const QString id = reminder.id;
+        const QStringList start{"--user",
+                                "--quiet",
+                                "--collect",
+                                "--unit=" + id,
+                                "--on-calendar=" + reminder.when.toUTC().toString("yyyy-MM-dd HH:mm:ss") + " UTC",
+                                "--timer-property=AccuracySec=1s",
+                                QCoreApplication::applicationFilePath(),
+                                "notify"};
+        run(m_systemctl, {"--user", "is-active", "--quiet", id + ".timer"}, [this, id, start](int active, const QString &) {
+            if (active == 0)
+                return;
+            run(m_systemdRun, start, [this, id](int exitCode, const QString &errors) {
+                if (exitCode == 0)
+                    return;
+                m_armed.remove(id);
+                setNotice("timerFailed", errors.trimmed());
+            });
+        });
+    }
+}
+
+// A timer left behind would only run `nudge notify` and find nothing to show,
+// so this is tidying, and nothing waits for or depends on its answer.
+void Backend::disarm(const QString &id) {
+    if (!m_desktop)
+        return;
+    m_armed.remove(id);
+    run(m_systemctl, {"--user", "stop", id + ".timer"}, [](int, const QString &) {});
+}
+
+void Backend::notifyDue() {
+    if (!local())
+        return;
+    const QDateTime now = QDateTime::currentDateTime();
+    auto owed = [&](const Reminder &reminder) {
+        return wanted(reminder) && !reminder.notified && reminder.when <= now;
+    };
+    if (std::none_of(m_items.begin(), m_items.end(), owed))
+        return;
+    // Claimed in the file, under its lock, before anything is shown: the
+    // timer and an open window both get here at the same second.
+    QList<Reminder> claimed;
+    change([&](QList<Reminder> &reminders) {
+        for (Reminder &reminder : reminders)
+            if (owed(reminder)) {
+                reminder.notified = true;
+                claimed << reminder;
+            }
+    });
+    for (const Reminder &reminder : claimed) {
+        ++m_working;
+        auto hold = m_holdsAppOpen ? std::make_shared<QEventLoopLocker>() : nullptr;
+        // One that waited for the computer to be on says so.
+        const QString title = reminder.when.secsTo(now) > 600 ? tr("Missed reminder") : tr("Reminder");
+        m_notifier(title, reminder.text, [this, hold, id = reminder.id](const QString &error) {
+            if (!error.isEmpty()) {
+                // Not shown after all, so it is owed again at the next sync.
+                change([&](QList<Reminder> &reminders) {
+                    for (Reminder &item : reminders)
+                        if (item.id == id)
+                            item.notified = false;
+                });
+                setNotice("localFailed", error);
+            }
+            settled();
+        });
+    }
 }

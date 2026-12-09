@@ -16,6 +16,8 @@ QJsonObject Reminder::toJson() const {
         object["sent"] = true;
     if (removed)
         object["removed"] = true;
+    if (notified)
+        object["notified"] = true;
     if (!error.isEmpty())
         object["error"] = error;
     return object;
@@ -29,6 +31,7 @@ Reminder Reminder::fromJson(const QJsonObject &object) {
     reminder.done = object.value("done").toBool();
     reminder.sent = object.value("sent").toBool();
     reminder.removed = object.value("removed").toBool();
+    reminder.notified = object.value("notified").toBool();
     reminder.error = object.value("error").toString();
     return reminder;
 }

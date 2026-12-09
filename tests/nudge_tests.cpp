@@ -438,6 +438,111 @@ private slots:
         QCOMPARE(backend.noticeDetail(), QString("unauthorized"));
     }
 
+    void localModeSetsATimerAndNotifiesOnce() {
+        QTemporaryDir dir, bin;
+        // Stand-ins for systemd: no timer is ever active, and every call is logged.
+        const QString log = bin.filePath("calls");
+        auto fake = [&](const QString &name, int exitCode) {
+            const QString command = bin.filePath(name);
+            write(command, "#!/bin/bash\necho " + name.toUtf8() + " \"$@\" >> '" + log.toUtf8() + "'\nexit "
+                               + QByteArray::number(exitCode) + "\n");
+            QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            return command;
+        };
+        auto calls = [&] {
+            QFile file(log);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        QStringList shown;
+        QString failing;
+        Backend::Notifier notifier = [&](const QString &title, const QString &body,
+                                         std::function<void(const QString &)> done) {
+            if (failing.isEmpty())
+                shown << title + ": " + body;
+            done(failing);
+        };
+
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        QVERIFY(backend.silent());
+        backend.useDesktop(fake("systemd-run", 0), fake("systemctl", 3), notifier);
+        QVERIFY(backend.local() && !backend.silent() && !backend.configured());
+
+        // With no ntfy at all, a reminder to come gets a timer named after it.
+        const QString later = backend.add("Water the plants", "in 2 hours");
+        QCOMPARE(first(backend).value("status").toString(), QString("local"));
+        QTRY_VERIFY(calls().contains("systemd-run --user --quiet --collect --unit=" + later + " --on-calendar="));
+        QVERIFY(calls().contains("systemctl --user is-active --quiet " + later + ".timer"));
+        QVERIFY(calls().trimmed().endsWith(" notify"));
+        QTRY_VERIFY(!backend.busy());
+        QVERIFY(shown.isEmpty());
+
+        // Checked off, its timer is stopped; put back, it is set again.
+        backend.setDone(later, true);
+        QTRY_VERIFY(calls().contains("systemctl --user stop " + later + ".timer"));
+        backend.setDone(later, false);
+        QTRY_COMPARE(calls().count("systemd-run "), 2);
+
+        // One that comes due is shown by the window itself, once, however
+        // many others notice (the timer's `nudge notify` is another process).
+        backend.add("Take the bread out", "in 1 second");
+        QTRY_COMPARE_WITH_TIMEOUT(shown.size(), 1, 5000);
+        QCOMPARE(shown.first(), QString("Reminder: Take the bread out"));
+        QCOMPARE(first(backend).value("status").toString(), QString("due"));
+        Backend other(dir.filePath("data"), dir.filePath("config"));
+        other.useDesktop(bin.filePath("systemd-run"), bin.filePath("systemctl"), notifier);
+        other.notifyDue();
+        backend.sync();
+        QTest::qWait(100);
+        QCOMPARE(shown.size(), 1);
+
+        // A notification that couldn't be shown is said so, and owed again.
+        failing = "no notification service";
+        backend.add("Call the plumber", "in 1 second");
+        QTRY_COMPARE_WITH_TIMEOUT(backend.noticeKind(), QString("localFailed"), 5000);
+        QCOMPARE(backend.noticeDetail(), QString("no notification service"));
+        failing.clear();
+        backend.sync();
+        QTRY_COMPARE(shown.size(), 2);
+
+        // Turned off, the timers to come are stopped and nothing is left to notify.
+        const qsizetype stops = calls().count("systemctl --user stop ");
+        QCOMPARE(backend.saveSettings("", "", "", false), QString());
+        QVERIFY(backend.silent());
+        QTRY_VERIFY(calls().count("systemctl --user stop ") > stops);
+        QCOMPARE(first(backend).value("status").toString(), QString("due"));
+        QTRY_VERIFY(!backend.busy());
+    }
+
+    void timerThatCannotBeSetIsReported() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        backend.useDesktop(dir.filePath("no-systemd-run"), dir.filePath("no-systemctl"),
+                           [](const QString &, const QString &, std::function<void(const QString &)> done) { done({}); });
+        backend.add("Water the plants", "in 2 hours");
+        QTRY_COMPARE(backend.noticeKind(), QString("timerFailed"));
+        QTRY_VERIFY(!backend.busy());
+    }
+
+    void ntfyAndThisComputerWorkTogether() {
+        QTemporaryDir dir;
+        FakeNtfy ntfy;
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        backend.useDesktop("true", "true",
+                           [](const QString &, const QString &, std::function<void(const QString &)> done) { done({}); });
+        QCOMPARE(backend.saveSettings(ntfy.url(), "plants", "", true), QString());
+        backend.add("Water the plants", "in 2 hours");
+        QTRY_COMPARE(first(backend).value("status").toString(), QString("both"));
+        backend.add("Renew the passport", "in 10 days");
+        QCOMPARE(backend.reminders().value(1).toMap().value("status").toString(), QString("localWaiting"));
+
+        // The choice outlives the window, and an empty topic turns ntfy off.
+        Backend again(dir.filePath("data"), dir.filePath("config"));
+        QVERIFY(again.configured());
+        QCOMPARE(again.saveSettings(ntfy.url(), "", "", true), QString());
+        QVERIFY(!again.configured());
+        QTRY_VERIFY(!backend.busy() && !again.busy());
+    }
+
     void windowFollowsRemindersAddedElsewhere() {
         // `nudge add` in a terminal changes the file under an open window.
         QTemporaryDir dir;
@@ -458,6 +563,8 @@ private slots:
             QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
             for (const char *name : {"DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"})
                 environment.remove(name);
+            // The real systemd and notification service are never touched.
+            environment.insert("NUDGE_NO_DESKTOP", "1");
             environment.insert("XDG_DATA_HOME", dir.filePath("data"));
             environment.insert("XDG_CONFIG_HOME", dir.filePath("config"));
             process.setProcessEnvironment(environment);

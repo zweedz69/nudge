@@ -55,7 +55,10 @@ ApplicationWindow {
         case "due": return qsTr("Due: check it off")
         case "scheduled": return qsTr("ntfy will notify you")
         case "waiting": return qsTr("Goes to ntfy closer to the time")
-        case "unconfigured": return qsTr("Not sent: ntfy isn't set up")
+        case "local": return qsTr("This computer will notify you")
+        case "both": return qsTr("ntfy and this computer will notify you")
+        case "localWaiting": return qsTr("This computer will notify you; goes to ntfy closer to the time")
+        case "unconfigured": return qsTr("Nothing is set up to notify you")
         default: return qsTr("Not sent: %1").arg(reminder.error)
         }
     }
@@ -65,6 +68,8 @@ ApplicationWindow {
         case "cancelFailed": return qsTr("ntfy didn't cancel the notification, so it may still arrive: %1").arg(backend.noticeDetail)
         case "testSent": return qsTr("Test notification sent.")
         case "testFailed": return qsTr("ntfy couldn't be reached: %1").arg(backend.noticeDetail)
+        case "localFailed": return qsTr("The desktop notification couldn't be shown: %1").arg(backend.noticeDetail)
+        case "timerFailed": return qsTr("The desktop notification couldn't be scheduled, so it only shows while Nudge is open: %1").arg(backend.noticeDetail)
         case "saveFailed": return qsTr("The reminders couldn't be saved to %1").arg(backend.noticeDetail)
         default: return ""
         }
@@ -203,7 +208,7 @@ ApplicationWindow {
 
             Rectangle {
                 objectName: "setupBanner"
-                visible: !backend.configured
+                visible: backend.silent
                 Layout.fillWidth: true
                 implicitHeight: setupRow.implicitHeight + 16
                 color: "transparent"
@@ -220,7 +225,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        text: qsTr("Reminders stay on this computer until an ntfy server and topic are set.")
+                        text: qsTr("Nothing will notify you until desktop notifications are on or an ntfy topic is set.")
                     }
                     PlainButton {
                         text: qsTr("Set up")
@@ -309,8 +314,7 @@ ApplicationWindow {
                                     text: qsTr("%1 · %2").arg(win.whenLabel(row.modelData.when)).arg(win.statusLabel(row.modelData))
                                     color: row.modelData.status === "error" || row.modelData.status === "unconfigured" ? win.warning
                                          : row.modelData.status === "due" ? theme.accent : theme.foreground
-                                    opacity: row.modelData.status === "scheduled" || row.modelData.status === "waiting"
-                                             || row.modelData.status === "done" ? 0.6 : 1
+                                    opacity: ["error", "unconfigured", "due"].includes(row.modelData.status) ? 1 : 0.6
                                 }
                             }
                             PlainButton {
@@ -383,7 +387,7 @@ ApplicationWindow {
                     { keys: "Ctrl+R", action: qsTr("Remove the reminder and cancel its notification") },
                     { keys: "Ctrl+H", action: qsTr("Show or hide what's done") },
                     { keys: "Ctrl+N", action: qsTr("Write a new reminder") },
-                    { keys: "Ctrl+,", action: qsTr("Set the ntfy server and topic") },
+                    { keys: "Ctrl+,", action: qsTr("Choose how you are notified") },
                     { keys: "F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Ctrl+Q", action: qsTr("Quit") }
                 ]
@@ -474,7 +478,7 @@ ApplicationWindow {
         property string problem: ""
 
         function save() {
-            problem = backend.saveSettings(serverField.text, topicField.text, tokenField.text)
+            problem = backend.saveSettings(serverField.text, topicField.text, tokenField.text, localBox.checked)
             return problem === ""
         }
 
@@ -483,6 +487,7 @@ ApplicationWindow {
             serverField.text = backend.server !== "" ? backend.server : "https://ntfy.sh"
             topicField.text = backend.topic
             tokenField.text = backend.token
+            localBox.checked = backend.local
             if (backend.topic === "")
                 topicField.forceActiveFocus()
             else
@@ -498,7 +503,18 @@ ApplicationWindow {
             Label {
                 Layout.preferredWidth: 380
                 wrapMode: Text.Wrap
-                text: qsTr("Nudge sends each reminder to this ntfy topic. Subscribe to the same topic in the ntfy app on your phone.")
+                text: qsTr("Nudge can notify you on this computer, on your phone through ntfy, or both.")
+            }
+            CheckBox {
+                id: localBox
+                objectName: "localBox"
+                text: qsTr("Notify me on this computer")
+            }
+            Label {
+                Layout.preferredWidth: 380
+                wrapMode: Text.Wrap
+                opacity: 0.6
+                text: qsTr("For ntfy, give a topic and subscribe to it in the ntfy app. Leave the topic empty for no ntfy.")
             }
             TextField {
                 id: serverField
@@ -544,6 +560,7 @@ ApplicationWindow {
                 PlainButton {
                     objectName: "testButton"
                     text: qsTr("Send a test")
+                    enabled: topicField.text.trim() !== ""
                     onClicked: if (settings.save()) backend.sendTest()
                 }
                 Item { Layout.fillWidth: true }

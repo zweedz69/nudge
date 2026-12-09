@@ -18,6 +18,8 @@ struct Reminder {
     bool sent = false;
     // The user removed it, and ntfy still has to be told to cancel.
     bool removed = false;
+    // The desktop notification for it has been shown on this computer.
+    bool notified = false;
     // Why the last attempt to reach ntfy failed, in the server's or Qt's words.
     QString error;
 

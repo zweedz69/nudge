@@ -42,6 +42,10 @@ int main(int argc, char *argv[]) {
     Backend backend;
     // Closing the window right after adding a reminder still gets it to ntfy.
     backend.setHoldsAppOpen(true);
+    // NUDGE_NO_DESKTOP keeps it from systemd and the notification service,
+    // for the tests and for looking at the window with made-up reminders.
+    if (!qEnvironmentVariableIsSet("NUDGE_NO_DESKTOP"))
+        backend.useDesktop();
     backend.sync(true);
 
     QQmlApplicationEngine engine;

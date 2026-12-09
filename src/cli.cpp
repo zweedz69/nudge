@@ -18,10 +18,12 @@ const char usage[] = "Usage:\n"
                      "  nudge list [--all]                  Reminders to come; --all includes the done ones\n"
                      "  nudge done <id>                     Check a reminder off\n"
                      "  nudge rm <id>                       Remove a reminder and cancel its notification\n"
-                     "  nudge sync                          Hand reminders to ntfy that have come in range\n"
+                     "  nudge sync                          Set this computer's timers, and hand reminders to ntfy\n"
+                     "  nudge notify                        Show the desktop notification of what is due\n"
                      "\n"
-                     "Every command takes --json. Reminders are sent to the ntfy server and topic set\n"
-                     "in the window (Ctrl+,), which are kept in ~/.config/nudge/config.json.\n";
+                     "Every command takes --json. A reminder is notified on this computer, through the\n"
+                     "ntfy server and topic set in the window (Ctrl+,), or both; the choices are kept\n"
+                     "in ~/.config/nudge/config.json.\n";
 
 QJsonObject describe(const QVariantMap &reminder) {
     return {{"id", reminder.value("id").toString()},
@@ -77,6 +79,8 @@ int Cli::run(int argc, char *argv[]) {
     }
 
     Backend backend;
+    if (!qEnvironmentVariableIsSet("NUDGE_NO_DESKTOP"))
+        backend.useDesktop();
     auto fail = [&](const QString &message) {
         err << "nudge: " << message << "\n";
         return 1;
@@ -110,7 +114,9 @@ int Cli::run(int argc, char *argv[]) {
         if (added.value("status") == "error")
             return fail("saved, but ntfy didn't take it: " + added.value("error").toString());
         if (added.value("status") == "unconfigured")
-            return fail("saved, but no ntfy server and topic are set; open nudge and press Ctrl+,");
+            return fail("saved, but nothing will notify you; open nudge and press Ctrl+,");
+        if (backend.noticeKind() == "timerFailed")
+            return fail("saved, but its desktop notification couldn't be scheduled: " + backend.noticeDetail());
         return 0;
     }
 
@@ -144,9 +150,17 @@ int Cli::run(int argc, char *argv[]) {
         return 0;
     }
 
+    if (command == "notify") {
+        backend.notifyDue();
+        settle(app, backend);
+        if (backend.noticeKind() == "localFailed")
+            return fail("the desktop notification couldn't be shown: " + backend.noticeDetail());
+        return 0;
+    }
+
     if (command == "sync") {
-        if (!backend.configured())
-            return fail("no ntfy server and topic are set; open nudge and press Ctrl+,");
+        if (backend.silent())
+            return fail("nothing is set up to notify you; open nudge and press Ctrl+,");
         // The sync isn't asked for from inside the event loop, so idle can't
         // have been missed before settle starts listening.
         backend.sync(true);
@@ -160,6 +174,8 @@ int Cli::run(int argc, char *argv[]) {
                                              {"errors", QJsonArray::fromStringList(problems)}})
                        .toJson(QJsonDocument::Compact)
                 << "\n";
+        if (backend.noticeKind() == "timerFailed" || backend.noticeKind() == "localFailed")
+            problems << backend.noticeDetail();
         return problems.isEmpty() ? 0 : fail(problems.join("\nnudge: "));
     }
 

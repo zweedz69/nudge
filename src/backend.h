@@ -13,6 +13,12 @@
 // first, then handed to the ntfy server as a scheduled notification, and
 // cancelled there again when it is removed or checked off before it fires.
 //
+// It also works with no ntfy at all: with desktop notifications on, each
+// reminder gets a systemd user timer for its moment that runs `nudge notify`,
+// so the notification shows on this computer whether or not the window is
+// open. Whoever notices a reminder is due (that timer, the window, a sync)
+// claims it in the file first, so it is shown once.
+//
 // ntfy schedules only a few days ahead (three by default), so a reminder
 // further out waits here until it is in range. sync() is what hands those
 // over: the window calls it, and so does `nudge sync` from a systemd timer,
@@ -24,6 +30,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString topic READ topic NOTIFY settingsChanged)
     Q_PROPERTY(QString token READ token NOTIFY settingsChanged)
     Q_PROPERTY(bool configured READ configured NOTIFY settingsChanged)
+    Q_PROPERTY(bool local READ local NOTIFY settingsChanged)
+    Q_PROPERTY(bool silent READ silent NOTIFY settingsChanged)
     Q_PROPERTY(QString noticeKind READ noticeKind NOTIFY noticeChanged)
     Q_PROPERTY(QString noticeDetail READ noticeDetail NOTIFY noticeChanged)
 
@@ -41,7 +49,20 @@ public:
     bool configured() const { return !m_server.isEmpty() && !m_topic.isEmpty(); }
     QString noticeKind() const { return m_noticeKind; }
     QString noticeDetail() const { return m_noticeDetail; }
-    bool busy() const { return !m_inFlight.isEmpty() || m_testing; }
+    // Desktop notifications are wanted, and there is a desktop to show them on.
+    bool local() const { return m_desktop && m_local; }
+    // Nothing would tell the user a reminder is due.
+    bool silent() const { return !configured() && !local(); }
+    bool busy() const { return !m_inFlight.isEmpty() || m_testing || m_working > 0; }
+
+    // Shows a notification, then calls back with what went wrong, or nothing.
+    using Notifier = std::function<void(const QString &title, const QString &body,
+                                        std::function<void(const QString &error)> done)>;
+    // Until this is called the backend touches neither systemd nor the
+    // notification service, which is how the tests run it. Tests that cover
+    // local mode pass stand-ins for all three.
+    void useDesktop(const QString &systemdRun = "systemd-run", const QString &systemctl = "systemctl",
+                    Notifier notifier = {});
 
     // The window keeps the app running until its requests are answered, so a
     // reminder added right before closing still reaches ntfy.
@@ -56,7 +77,11 @@ public:
     Q_INVOKABLE void setDone(const QString &id, bool done);
     Q_INVOKABLE void remove(const QString &id);
     // An empty answer means saved; otherwise which field is wrong.
-    Q_INVOKABLE QString saveSettings(const QString &server, const QString &topic, const QString &token);
+    // An empty topic means no ntfy.
+    Q_INVOKABLE QString saveSettings(const QString &server, const QString &topic, const QString &token,
+                                     bool local = true);
+    // Shows the desktop notification of every reminder that is due and hasn't had one.
+    Q_INVOKABLE void notifyDue();
     Q_INVOKABLE void sendTest();
     Q_INVOKABLE void dismissNotice();
     // Brings ntfy in line with the reminders. retryFailed also tries again
@@ -80,6 +105,11 @@ private:
     void cancel(const Reminder &reminder);
     QNetworkRequest request(const QString &path) const;
     void finished(const QString &id);
+    void armLocal();
+    void disarm(const QString &id);
+    void run(const QString &program, const QStringList &arguments,
+             std::function<void(int exitCode, const QString &errors)> done);
+    void settled();
 
     Store m_store;
     QString m_configFile;
@@ -90,6 +120,14 @@ private:
     QSet<QString> m_inFlight;
     bool m_testing = false;
     bool m_holdsAppOpen = false;
+    bool m_desktop = false;
+    bool m_local = true;
+    QString m_systemdRun, m_systemctl;
+    Notifier m_notifier;
+    // The reminders this process knows to have a timer, so it asks systemd once.
+    QSet<QString> m_armed;
+    // Helper processes and notifications still on their way.
+    int m_working = 0;
     qint64 m_delayLimit = 3 * 24 * 3600;
     QFileSystemWatcher m_watcher;
     QTimer m_wake;
