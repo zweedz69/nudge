@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 QJsonObject Reminder::toJson() const {
@@ -49,7 +50,11 @@ QList<Reminder> Store::load() const {
     const QJsonArray array = QJsonDocument::fromJson(file.readAll()).object().value("reminders").toArray();
     for (const QJsonValue &value : array) {
         const Reminder reminder = Reminder::fromJson(value.toObject());
-        if (!reminder.id.isEmpty() && reminder.when.isValid())
+        // The id becomes part of a URL and the name of a systemd unit, so a
+        // file edited by hand, or by something else, can't put anything
+        // there but the plain names Nudge itself makes.
+        static const QRegularExpression plainId("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
+        if (plainId.match(reminder.id).hasMatch() && reminder.when.isValid())
             reminders << reminder;
     }
     return reminders;
@@ -72,6 +77,8 @@ bool Store::update(const std::function<void(QList<Reminder> &)> &edit) {
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly))
         return false;
+    // What someone wants reminding of is theirs alone to read.
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     file.write(QJsonDocument(QJsonObject{{"reminders", array}}).toJson());
     return file.commit();
 }

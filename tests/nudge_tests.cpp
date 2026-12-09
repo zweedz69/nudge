@@ -180,6 +180,8 @@ struct FakeNtfy {
     QList<Request> requests;
     int status = 200;
     QByteArray answer = "{}";
+    // Further header lines, each ending in \r\n.
+    QByteArray extraHeaders;
 
     FakeNtfy() {
         server.listen(QHostAddress::LocalHost);
@@ -207,7 +209,7 @@ struct FakeNtfy {
                 requests << request;
                 buffer->clear();
                 socket->write("HTTP/1.1 " + QByteArray::number(status) + " Answer\r\nContent-Type: application/json\r\n"
-                              "Connection: close\r\nContent-Length: " + QByteArray::number(answer.size()) + "\r\n\r\n"
+                              "Connection: close\r\n" + extraHeaders + "Content-Length: " + QByteArray::number(answer.size()) + "\r\n\r\n"
                               + answer);
                 socket->disconnectFromHost();
             });
@@ -611,6 +613,38 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(first(backend).value("status").toString(), QString("both"), 10000);
         QCOMPARE(ntfy.requests.size(), 1);
         QTRY_VERIFY(!backend.busy());
+    }
+
+    void redirectIsNotFollowedWithTheToken() {
+        QTemporaryDir dir;
+        FakeNtfy ntfy, elsewhere;
+        ntfy.status = 307;
+        ntfy.extraHeaders = "Location: " + elsewhere.url().toUtf8() + "/\r\n";
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        QCOMPARE(backend.saveSettings(ntfy.url(), "plants", "tk_secret"), QString());
+        backend.add("Water the plants", "in 2 hours");
+        // The server didn't say yes, and nobody else was told anything.
+        QTRY_COMPARE(first(backend).value("status").toString(), QString("error"));
+        QTest::qWait(200);
+        QVERIFY(elsewhere.requests.isEmpty());
+        QTRY_VERIFY(!backend.busy());
+    }
+
+    void remindersFileIsPrivateAndItsIdsArePlain() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("data/reminders.json");
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        backend.add("Water the plants", "tomorrow");
+        QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+
+        // An id that isn't a plain name never reaches a URL or a unit name.
+        QVERIFY(write(path, R"({"reminders":[
+            {"id":"--user-unit=x","text":"a","when":"2030-01-01T00:00:00Z"},
+            {"id":"../../other-topic/x","text":"b","when":"2030-01-01T00:00:00Z"},
+            {"id":"nudge-abc123","text":"c","when":"2030-01-01T00:00:00Z"}]})"));
+        const QList<Reminder> loaded = Store(path).load();
+        QCOMPARE(loaded.size(), 1);
+        QCOMPARE(loaded.first().text, QString("c"));
     }
 
     void windowFollowsRemindersAddedElsewhere() {

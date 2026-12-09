@@ -47,6 +47,13 @@ QString failure(QNetworkReply *reply, const QByteArray &body) {
 
 int statusOf(QNetworkReply *reply) { return reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(); }
 
+// Only a 2xx answer counts. Redirects aren't followed (see request()), so a
+// 3xx arrives here with no error set, and it is not the server saying yes.
+bool succeeded(QNetworkReply *reply) {
+    const int status = statusOf(reply);
+    return reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+}
+
 bool wanted(const Reminder &reminder) { return !reminder.done && !reminder.removed; }
 
 QString newId() {
@@ -368,6 +375,9 @@ Backend::Endpoint Backend::endpoint(bool fallback) const {
 QNetworkRequest Backend::request(const Endpoint &endpoint, const QString &path) const {
     QNetworkRequest request(QUrl(endpoint.server + path));
     request.setTransferTimeout(15000);
+    // A redirect is never followed: it would carry the access token and the
+    // reminder's text to whatever address the answer names.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, "nudge");
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     if (!endpoint.token.isEmpty())
@@ -419,7 +429,7 @@ void Backend::publish(const Reminder &reminder, bool fallback, const QString &ea
     connect(reply, &QNetworkReply::finished, this, [this, reply, hold, reminder, fallback, earlier] {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
-        const bool accepted = reply->error() == QNetworkReply::NoError;
+        const bool accepted = succeeded(reply);
         QString problem = accepted ? QString() : failure(reply, body);
         // The first server didn't take it, for whatever reason: the second
         // gets the same reminder, and holds it from then on.
@@ -450,7 +460,7 @@ void Backend::cancel(const Reminder &reminder) {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
         const int status = statusOf(reply);
-        const bool cancelled = reply->error() == QNetworkReply::NoError;
+        const bool cancelled = succeeded(reply);
         // A server that answers no (one older than ntfy 2.16 can't cancel)
         // won't answer differently next time, so the reminder goes and the
         // window says its notification may still arrive. A server that
@@ -500,7 +510,7 @@ void Backend::test(bool fallback, const QStringList &problems) {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
         QStringList found = problems;
-        if (reply->error() != QNetworkReply::NoError)
+        if (!succeeded(reply))
             found << (hasFallback() ? target.server + ": " : QString()) + failure(reply, body);
         if (!fallback && hasFallback()) {
             test(true, found);
