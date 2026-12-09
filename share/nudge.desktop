@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nudge
+Comment=Reminders in plain words, sent to your phone through ntfy
+Comment[da]=Påmindelser med almindelige ord, sendt til din telefon via ntfy
+Exec=nudge open
+Icon=nudge
+Terminal=false
+Categories=Utility;
+Keywords=reminder;remind;ntfy;notification;alarm;
+StartupWMClass=nudge

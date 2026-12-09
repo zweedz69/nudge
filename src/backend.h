@@ -1,0 +1,96 @@
+#pragma once
+
+#include <QFileSystemWatcher>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+#include <QVariantList>
+
+#include "store.h"
+
+// The reminders and their life at ntfy. A reminder is saved on this machine
+// first, then handed to the ntfy server as a scheduled notification, and
+// cancelled there again when it is removed or checked off before it fires.
+//
+// ntfy schedules only a few days ahead (three by default), so a reminder
+// further out waits here until it is in range. sync() is what hands those
+// over: the window calls it, and so does `nudge sync` from a systemd timer,
+// which is why a reminder for next month still arrives with the app closed.
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList reminders READ reminders NOTIFY remindersChanged)
+    Q_PROPERTY(QString server READ server NOTIFY settingsChanged)
+    Q_PROPERTY(QString topic READ topic NOTIFY settingsChanged)
+    Q_PROPERTY(QString token READ token NOTIFY settingsChanged)
+    Q_PROPERTY(bool configured READ configured NOTIFY settingsChanged)
+    Q_PROPERTY(QString noticeKind READ noticeKind NOTIFY noticeChanged)
+    Q_PROPERTY(QString noticeDetail READ noticeDetail NOTIFY noticeChanged)
+
+public:
+    // Tests pass temp directories; the app uses ~/.local/share/nudge and
+    // ~/.config/nudge.
+    explicit Backend(const QString &dataDirectory = {}, const QString &configDirectory = {},
+                     QObject *parent = nullptr);
+
+    QVariantList reminders() const;
+    QList<Reminder> items() const { return m_items; }
+    QString server() const { return m_server; }
+    QString topic() const { return m_topic; }
+    QString token() const { return m_token; }
+    bool configured() const { return !m_server.isEmpty() && !m_topic.isEmpty(); }
+    QString noticeKind() const { return m_noticeKind; }
+    QString noticeDetail() const { return m_noticeDetail; }
+    bool busy() const { return !m_inFlight.isEmpty() || m_testing; }
+
+    // The window keeps the app running until its requests are answered, so a
+    // reminder added right before closing still reaches ntfy.
+    void setHoldsAppOpen(bool holds) { m_holdsAppOpen = holds; }
+    // How far ahead the server accepts a scheduled message.
+    void setDelayLimitSeconds(qint64 seconds) { m_delayLimit = seconds; }
+
+    // Milliseconds since the epoch, or 0 when the text isn't a future time.
+    Q_INVOKABLE double parseWhen(const QString &text) const;
+    // The new reminder's id, or empty when the text or time doesn't hold up.
+    Q_INVOKABLE QString add(const QString &text, const QString &when);
+    Q_INVOKABLE void setDone(const QString &id, bool done);
+    Q_INVOKABLE void remove(const QString &id);
+    // An empty answer means saved; otherwise which field is wrong.
+    Q_INVOKABLE QString saveSettings(const QString &server, const QString &topic, const QString &token);
+    Q_INVOKABLE void sendTest();
+    Q_INVOKABLE void dismissNotice();
+    // Brings ntfy in line with the reminders. retryFailed also tries again
+    // what the server refused or couldn't be reached for last time.
+    Q_INVOKABLE void sync(bool retryFailed = true);
+
+signals:
+    void remindersChanged();
+    void settingsChanged();
+    void noticeChanged();
+    // No request is waiting for an answer any more.
+    void idle();
+
+private:
+    void reload();
+    void loadSettings();
+    void arm();
+    void setNotice(const QString &kind, const QString &detail = {});
+    bool change(const std::function<void(QList<Reminder> &)> &edit);
+    void publish(const Reminder &reminder);
+    void cancel(const Reminder &reminder);
+    QNetworkRequest request(const QString &path) const;
+    void finished(const QString &id);
+
+    Store m_store;
+    QString m_configFile;
+    QList<Reminder> m_items;
+    QString m_server, m_topic, m_token;
+    QString m_noticeKind, m_noticeDetail;
+    QNetworkAccessManager m_network;
+    QSet<QString> m_inFlight;
+    bool m_testing = false;
+    bool m_holdsAppOpen = false;
+    qint64 m_delayLimit = 3 * 24 * 3600;
+    QFileSystemWatcher m_watcher;
+    QTimer m_wake;
+};

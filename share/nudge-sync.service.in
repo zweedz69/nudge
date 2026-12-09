@@ -1,0 +1,6 @@
+[Unit]
+Description=Hand Nudge reminders that have come in range to ntfy
+
+[Service]
+Type=oneshot
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/nudge sync
