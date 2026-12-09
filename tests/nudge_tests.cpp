@@ -912,15 +912,57 @@ private slots:
         QCOMPARE(what->property("text").toString(), QString());
         QVERIFY(what->hasActiveFocus());
 
-        // A second one, sooner, sorts above; the arrows move from the field.
+        // A second one, sooner, sorts above. While typing, Ctrl+J and
+        // Ctrl+K move through the list, and the letters are only letters.
         const QString sooner = backend.add("Call the plumber", "in 2 hours");
         QCOMPARE(list->property("count").toInt(), 2);
         QCOMPARE(window->property("selectedIndex").toInt(), 1);
-        QTest::keyClick(window, Qt::Key_Up);
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
         QCOMPARE(window->property("selectedId").toString(), sooner);
-        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_J, Qt::ControlModifier);
+        QCOMPARE(window->property("selectedIndex").toInt(), 1);
+        QTest::keyClick(window, 'k');
+        QTest::keyClick(window, 'x');
+        QCOMPARE(what->property("text").toString(), QString("kx"));
+        QCOMPARE(window->property("selectedIndex").toInt(), 1);
+        QCOMPARE(list->property("count").toInt(), 2);
+        // The arrows are nobody's any more.
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("selectedIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Backspace);
+        QTest::keyClick(window, Qt::Key_Backspace);
+
+        // Escape leaves the fields for the single keys, as in vim.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!what->hasActiveFocus());
+        QTest::keyClick(window, 'k');
+        QCOMPARE(window->property("selectedIndex").toInt(), 0);
+        QTest::keyClick(window, 'j');
         QCOMPARE(window->property("selectedIndex").toInt(), 1);
         QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("selectedIndex").toInt(), 1);
+        QTest::keyClick(window, 'g');
+        QCOMPARE(window->property("selectedIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_G, Qt::ShiftModifier);
+        QCOMPARE(window->property("selectedIndex").toInt(), 1);
+        QTest::keyClick(window, 'x');
+        QCOMPARE(list->property("count").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QCOMPARE(list->property("count").toInt(), 2);
+        QTest::keyClick(window, 'j');
+        QTest::keyClick(window, 'x');
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QCOMPARE(list->property("count").toInt(), 2);
+        QCOMPARE(what->property("text").toString(), QString());
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(window->findChild<QObject *>("help")->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->findChild<QObject *>("help")->property("visible").toBool());
+        // i goes back to typing, and isn't typed itself.
+        QTest::keyClick(window, 'i');
+        QVERIFY(what->hasActiveFocus());
+        QCOMPARE(what->property("text").toString(), QString());
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
 
         // Checked off, it leaves the list until what's done is asked for.
         QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
@@ -930,16 +972,21 @@ private slots:
         QCOMPARE(list->property("count").toInt(), 2);
         QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
 
-        // Removing asks first: Escape keeps, Enter removes.
+        // Removing asks first: Escape or n keeps, Enter or y removes.
         auto *removal = window->findChild<QObject *>("removal");
         QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
         QTRY_VERIFY(removal->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!removal->property("visible").toBool());
         QCOMPARE(list->property("count").toInt(), 1);
-        QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+        QTest::keyClick(window, 'd');
         QTRY_VERIFY(removal->property("opened").toBool());
-        QTest::keyClick(window, Qt::Key_Return);
+        QTest::keyClick(window, 'n');
+        QTRY_VERIFY(!removal->property("visible").toBool());
+        QCOMPARE(list->property("count").toInt(), 1);
+        QTest::keyClick(window, 'd');
+        QTRY_VERIFY(removal->property("opened").toBool());
+        QTest::keyClick(window, 'y');
         QTRY_VERIFY(!removal->property("visible").toBool());
         QCOMPARE(list->property("count").toInt(), 0);
         QCOMPARE(backend.reminders().size(), 1);

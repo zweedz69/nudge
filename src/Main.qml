@@ -34,6 +34,10 @@ ApplicationWindow {
     // What the When? field means right now, in milliseconds, or 0.
     readonly property double parsed: backend.parseWhen(whenField.text)
     readonly property bool dialogOpen: help.opened || settings.opened || removal.opened
+    // As in vim, the window is either typed into or driven by single keys:
+    // Escape leaves the fields, and i goes back to them.
+    readonly property bool typing: whatField.activeFocus || whenField.activeFocus
+    readonly property bool singleKeys: !typing && !dialogOpen
 
     function whenLabel(ms) {
         // Read so the label is written again when the language changes.
@@ -104,6 +108,23 @@ ApplicationWindow {
         list.positionViewAtIndex(index, ListView.Contain)
     }
 
+    function selectAt(index) {
+        if (shown.length === 0)
+            return
+        selectedId = shown[Math.max(0, Math.min(shown.length - 1, index))].id
+        list.positionViewAtIndex(selectedIndex, ListView.Contain)
+    }
+
+    // Ctrl+J and Ctrl+K move through the list from inside a field. The field
+    // would take Ctrl+K itself, to delete to the end of the line, so they
+    // are caught here before it sees them.
+    function moveFromField(event) {
+        if (event.modifiers !== Qt.ControlModifier || (event.key !== Qt.Key_J && event.key !== Qt.Key_K))
+            return
+        select(event.key === Qt.Key_J ? 1 : -1)
+        event.accepted = true
+    }
+
     function toggleSelected() {
         if (selectedIndex >= 0)
             backend.setDone(selectedId, !shown[selectedIndex].done)
@@ -129,8 +150,20 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+R"; enabled: !win.dialogOpen; onActivated: win.askToRemove(win.selectedId) }
     Shortcut { sequence: "Ctrl+H"; enabled: !win.dialogOpen; onActivated: win.showDone = !win.showDone }
     Shortcut { sequence: "Ctrl+,"; enabled: !win.dialogOpen; onActivated: settings.open() }
-    Shortcut { sequence: "Down"; enabled: !win.dialogOpen; onActivated: win.select(1) }
-    Shortcut { sequence: "Up"; enabled: !win.dialogOpen; onActivated: win.select(-1) }
+    Shortcut { sequence: "Ctrl+J"; enabled: !win.dialogOpen; onActivated: win.select(1) }
+    Shortcut { sequence: "Ctrl+K"; enabled: !win.dialogOpen; onActivated: win.select(-1) }
+
+    // The single keys, once Escape has left the fields.
+    Shortcut { sequence: "Escape"; enabled: win.typing && !win.dialogOpen; onActivated: list.forceActiveFocus() }
+    Shortcut { sequence: "J"; enabled: win.singleKeys; onActivated: win.select(1) }
+    Shortcut { sequence: "K"; enabled: win.singleKeys; onActivated: win.select(-1) }
+    Shortcut { sequence: "G"; enabled: win.singleKeys; onActivated: win.selectAt(0) }
+    Shortcut { sequence: "Shift+G"; enabled: win.singleKeys; onActivated: win.selectAt(win.shown.length - 1) }
+    Shortcut { sequence: "X"; enabled: win.singleKeys; onActivated: win.toggleSelected() }
+    Shortcut { sequence: "D"; enabled: win.singleKeys; onActivated: win.askToRemove(win.selectedId) }
+    Shortcut { sequence: "I"; enabled: win.singleKeys; onActivated: whatField.forceActiveFocus() }
+    Shortcut { sequence: "?"; enabled: !win.typing && !settings.opened && !removal.opened; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Q"; enabled: win.singleKeys; onActivated: win.close() }
 
     // A button on the accent. A highlighted Material button colors its caption
     // by its own rule, which can't be read on every accent.
@@ -173,9 +206,7 @@ ApplicationWindow {
                 placeholderText: qsTr("Remind me to…")
                 Material.roundedScale: theme.radius
                 onAccepted: text.trim() === "" ? undefined : whenField.text.trim() === "" ? whenField.forceActiveFocus() : win.addReminder()
-                // A one-line field has no use for these, so they move through the list.
-                Keys.onDownPressed: win.select(1)
-                Keys.onUpPressed: win.select(-1)
+                Keys.onPressed: event => win.moveFromField(event)
             }
 
             RowLayout {
@@ -189,8 +220,7 @@ ApplicationWindow {
                     placeholderText: qsTr("When?")
                     Material.roundedScale: theme.radius
                     onAccepted: win.addReminder()
-                    Keys.onDownPressed: win.select(1)
-                    Keys.onUpPressed: win.select(-1)
+                    Keys.onPressed: event => win.moveFromField(event)
                 }
 
                 AccentButton {
@@ -281,6 +311,9 @@ ApplicationWindow {
                     spacing: 2
                     model: win.shown
                     currentIndex: win.selectedIndex
+                    // The list handles no keys of its own: the arrows it
+                    // would take belong to nobody now, and j and k move.
+                    keyNavigationEnabled: false
                     delegate: Rectangle {
                         id: row
                         required property var modelData
@@ -389,21 +422,24 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Enter", action: qsTr("Add the reminder") },
-                    { keys: "↑ ↓", action: qsTr("Move through the reminders") },
-                    { keys: "Ctrl+D", action: qsTr("Check the reminder off, or put it back") },
-                    { keys: "Ctrl+R", action: qsTr("Remove the reminder and cancel its notification") },
+                    { keys: "Esc", action: qsTr("Stop typing, to use the single keys") },
+                    { keys: "j  k", action: qsTr("Move through the reminders") },
+                    { keys: "Ctrl+J  Ctrl+K", action: qsTr("The same, while typing") },
+                    { keys: "g  G", action: qsTr("Go to the first or last reminder") },
+                    { keys: "x  Ctrl+D", action: qsTr("Check the reminder off, or put it back") },
+                    { keys: "d  Ctrl+R", action: qsTr("Remove the reminder and cancel its notification") },
+                    { keys: "i  Ctrl+N", action: qsTr("Write a new reminder") },
                     { keys: "Ctrl+H", action: qsTr("Show or hide what's done") },
-                    { keys: "Ctrl+N", action: qsTr("Write a new reminder") },
                     { keys: "Ctrl+,", action: qsTr("Choose how you are notified") },
-                    { keys: "F1", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "Ctrl+Q", action: qsTr("Quit") }
+                    { keys: "?  F1", action: qsTr("Show or hide the shortcuts") },
+                    { keys: "q  Ctrl+Q", action: qsTr("Quit") }
                 ]
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 24
 
                     Label {
-                        Layout.preferredWidth: 72
+                        Layout.preferredWidth: 120
                         text: modelData.keys
                         color: theme.accent
                         font.bold: true
@@ -429,16 +465,23 @@ ApplicationWindow {
         }
         onAccepted: backend.remove(win.selectedId)
         onOpened: removalContent.forceActiveFocus()
-        onClosed: whatField.forceActiveFocus()
+        // Back to the list, where the next reminder is one key away.
+        onClosed: list.forceActiveFocus()
 
         contentItem: ColumnLayout {
             id: removalContent
             spacing: 16
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            // Enter removes; Escape, which closes the dialog, keeps.
+            // Enter or y removes; n or Escape, which closes the dialog, keeps.
             Keys.onReturnPressed: removal.accept()
             Keys.onEnterPressed: removal.accept()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Y)
+                    removal.accept()
+                else if (event.key === Qt.Key_N)
+                    removal.reject()
+            }
 
             Label {
                 Layout.preferredWidth: 340

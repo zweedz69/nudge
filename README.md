@@ -49,17 +49,22 @@ Two things about ntfy shape how Nudge works:
 
 ## Shortcuts
 
+The keys are vim's: the window opens ready to type, `Esc` leaves the fields for the single keys, and `i` goes back.
+
 | Key | Action |
 | --- | --- |
 | `Enter` | Add the reminder |
-| `↑` `↓` | Move through the reminders |
-| `Ctrl+D` | Check the reminder off, or put it back |
-| `Ctrl+R` | Remove the reminder and cancel its notification |
+| `Esc` | Stop typing, to use the single keys |
+| `j` `k` | Move through the reminders |
+| `Ctrl+J` `Ctrl+K` | The same, while typing |
+| `g` `G` | Go to the first or last reminder |
+| `x`, `Ctrl+D` | Check the reminder off, or put it back |
+| `d`, `Ctrl+R` | Remove the reminder and cancel its notification (`y` or `Enter` removes, `n` or `Esc` keeps) |
+| `i`, `Ctrl+N` | Write a new reminder |
 | `Ctrl+H` | Show or hide what's done |
-| `Ctrl+N` | Write a new reminder |
 | `Ctrl+,` | Choose how you are notified |
-| `F1` | Show or hide the shortcuts |
-| `Ctrl+Q` | Quit |
+| `?`, `F1` | Show or hide the shortcuts |
+| `q`, `Ctrl+Q` | Quit |
 
 ## From a terminal
 
