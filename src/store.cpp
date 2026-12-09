@@ -14,6 +14,8 @@ QJsonObject Reminder::toJson() const {
         object["done"] = true;
     if (sent)
         object["sent"] = true;
+    if (fallback)
+        object["fallback"] = true;
     if (removed)
         object["removed"] = true;
     if (notified)
@@ -30,6 +32,7 @@ Reminder Reminder::fromJson(const QJsonObject &object) {
     reminder.when = QDateTime::fromString(object.value("when").toString(), Qt::ISODate).toLocalTime();
     reminder.done = object.value("done").toBool();
     reminder.sent = object.value("sent").toBool();
+    reminder.fallback = object.value("fallback").toBool();
     reminder.removed = object.value("removed").toBool();
     reminder.notified = object.value("notified").toBool();
     reminder.error = object.value("error").toString();

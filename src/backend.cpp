@@ -87,7 +87,23 @@ Backend::Backend(const QString &dataDirectory, const QString &configDirectory, Q
         sync(false);
         arm();
     });
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, [this] {
+        m_retryDelay = std::min(m_retryDelay * 2, 30 * 60 * 1000);
+        sync(true);
+    });
     arm();
+}
+
+bool Backend::owesRetry() const {
+    return configured() && std::any_of(m_items.begin(), m_items.end(), [](const Reminder &reminder) {
+        return !reminder.error.isEmpty() && (reminder.sent || wanted(reminder));
+    });
+}
+
+void Backend::retry() {
+    if (owesRetry())
+        sync(true);
 }
 
 void Backend::loadSettings() {
@@ -99,6 +115,10 @@ void Backend::loadSettings() {
     m_topic = config.value("topic").toString();
     m_token = config.value("token").toString();
     m_local = config.value("local").toBool(true);
+    m_fallbackServer = config.value("fallback_server").toString();
+    m_fallbackTopic = config.value("fallback_topic").toString();
+    // Set in the file only: a public fallback seldom asks for one.
+    m_fallbackToken = config.value("fallback_token").toString();
     // For a server whose message-delay-limit isn't the default three days.
     if (const double hours = config.value("delay_limit_hours").toDouble(); hours > 0)
         m_delayLimit = qint64(hours * 3600);
@@ -126,6 +146,16 @@ bool Backend::change(const std::function<void(QList<Reminder> &)> &edit) {
 // One timer to the next moment something changes by itself, rather than a
 // poll: a reminder coming due, or coming close enough to hand to ntfy.
 void Backend::arm() {
+    // A server that is down has no event to wait for, so this is the one
+    // place that tries again on a clock, and it backs off as it does.
+    if (m_retryFirst > 0) {
+        if (!owesRetry()) {
+            m_retry.stop();
+            m_retryDelay = m_retryFirst;
+        } else if (!m_retry.isActive() && m_inFlight.isEmpty()) {
+            m_retry.start(m_retryDelay);
+        }
+    }
     const QDateTime now = QDateTime::currentDateTime();
     QDateTime next;
     auto consider = [&](const QDateTime &moment) {
@@ -164,8 +194,10 @@ QVariantList Backend::reminders() const {
     for (const Reminder &reminder : shown) {
         const bool due = reminder.when <= now;
         const bool ntfy = configured();
+        const bool unsent = ntfy && !reminder.sent && !reminder.error.isEmpty();
         const QString status = reminder.done                                        ? "done"
-                               : ntfy && !reminder.sent && !reminder.error.isEmpty() ? "error"
+                               : unsent && local() && !due                           ? "localError"
+                               : unsent                                              ? "error"
                                : due                                                 ? "due"
                                : silent()                                            ? "unconfigured"
                                : ntfy && reminder.sent                               ? (local() ? "both" : "scheduled")
@@ -177,6 +209,7 @@ QVariantList Backend::reminders() const {
                             {"done", reminder.done},
                             {"due", due},
                             {"status", status},
+                            {"fallback", reminder.sent && reminder.fallback},
                             {"error", reminder.error}};
     }
     return list;
@@ -235,18 +268,36 @@ void Backend::setNotice(const QString &kind, const QString &detail) {
 
 void Backend::dismissNotice() { setNotice({}); }
 
-QString Backend::saveSettings(const QString &server, const QString &topic, const QString &token, bool local) {
-    QString address = server.trimmed();
-    while (address.endsWith('/'))
-        address.chop(1);
-    // With no topic there is no ntfy, and the server isn't looked at.
-    if (!topic.trimmed().isEmpty()) {
+QString Backend::saveSettings(const QString &server, const QString &topic, const QString &token, bool local,
+                              const QString &fallbackServer, const QString &fallbackTopic) {
+    auto tidy = [](QString address) {
+        address = address.trimmed();
+        while (address.endsWith('/'))
+            address.chop(1);
+        return address;
+    };
+    auto isServer = [](const QString &address) {
         const QUrl url(address, QUrl::StrictMode);
-        if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty())
+        return url.isValid() && (url.scheme() == "https" || url.scheme() == "http") && !url.host().isEmpty();
+    };
+    static const QRegularExpression topicName("^[-_A-Za-z0-9]{1,64}$");
+    const QString address = tidy(server), second = tidy(fallbackServer);
+    const QString first = topic.trimmed(), secondTopic = fallbackTopic.trimmed();
+    // With no topic there is no ntfy, and the server isn't looked at.
+    if (!first.isEmpty()) {
+        if (!isServer(address))
             return "server";
-        static const QRegularExpression topicName("^[-_A-Za-z0-9]{1,64}$");
-        if (!topicName.match(topic.trimmed()).hasMatch())
+        if (!topicName.match(first).hasMatch())
             return "topic";
+    }
+    // The fallback is both or neither, and only ever a second server.
+    if (!second.isEmpty() || !secondTopic.isEmpty()) {
+        if (first.isEmpty())
+            return "topic";
+        if (!isServer(second))
+            return "fallbackServer";
+        if (!topicName.match(secondTopic).hasMatch())
+            return "fallbackTopic";
     }
 
     QFile existing(m_configFile);
@@ -254,9 +305,11 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
     if (existing.open(QIODevice::ReadOnly))
         config = QJsonDocument::fromJson(existing.readAll()).object();
     config["server"] = address;
-    config["topic"] = topic.trimmed();
+    config["topic"] = first;
     config["token"] = token.trimmed();
     config["local"] = local;
+    config["fallback_server"] = second;
+    config["fallback_topic"] = secondTopic;
     QDir().mkpath(QFileInfo(m_configFile).absolutePath());
     QSaveFile file(m_configFile);
     file.setDirectWriteFallback(false);
@@ -269,21 +322,25 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
     if (!file.commit())
         return "write";
 
-    const bool moved = address != m_server || topic.trimmed() != m_topic;
+    const bool moved = address != m_server || first != m_topic || second != m_fallbackServer
+                       || secondTopic != m_fallbackTopic;
     if (moved && configured()) {
-        // What the old topic still holds would fire there as well: ask it to
-        // cancel, as well as that can be done on the way out, and schedule
-        // everything again at the new one.
+        // What the old topics still hold would fire there as well: ask them
+        // to cancel, as well as that can be done on the way out, and schedule
+        // everything again at the new ones.
         const QDateTime now = QDateTime::currentDateTime();
         for (const Reminder &reminder : m_items)
             if (reminder.sent && reminder.when > now) {
-                QNetworkReply *reply = m_network.deleteResource(request("/" + m_topic + "/" + reminder.id));
+                const Endpoint old = endpoint(reminder.fallback);
+                QNetworkReply *reply = m_network.deleteResource(request(old, "/" + old.topic + "/" + reminder.id));
                 connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
             }
     }
     m_server = address;
-    m_topic = topic.trimmed();
+    m_topic = first;
     m_token = token.trimmed();
+    m_fallbackServer = second;
+    m_fallbackTopic = secondTopic;
     if (m_local && !local)
         for (const Reminder &reminder : m_items)
             disarm(reminder.id);
@@ -293,8 +350,10 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
         const QDateTime now = QDateTime::currentDateTime();
         change([&](QList<Reminder> &reminders) {
             for (Reminder &reminder : reminders)
-                if (reminder.when > now)
+                if (reminder.when > now) {
                     reminder.sent = false;
+                    reminder.fallback = false;
+                }
         });
     }
     emit remindersChanged();
@@ -302,13 +361,17 @@ QString Backend::saveSettings(const QString &server, const QString &topic, const
     return {};
 }
 
-QNetworkRequest Backend::request(const QString &path) const {
-    QNetworkRequest request(QUrl(m_server + path));
+Backend::Endpoint Backend::endpoint(bool fallback) const {
+    return fallback ? Endpoint{m_fallbackServer, m_fallbackTopic, m_fallbackToken} : Endpoint{m_server, m_topic, m_token};
+}
+
+QNetworkRequest Backend::request(const Endpoint &endpoint, const QString &path) const {
+    QNetworkRequest request(QUrl(endpoint.server + path));
     request.setTransferTimeout(15000);
     request.setHeader(QNetworkRequest::UserAgentHeader, "nudge");
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    if (!m_token.isEmpty())
-        request.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
+    if (!endpoint.token.isEmpty())
+        request.setRawHeader("Authorization", "Bearer " + endpoint.token.toUtf8());
     return request;
 }
 
@@ -340,8 +403,9 @@ void Backend::sync(bool retryFailed) {
         emit idle();
 }
 
-void Backend::publish(const Reminder &reminder) {
-    QJsonObject message{{"topic", m_topic},
+void Backend::publish(const Reminder &reminder, bool fallback, const QString &earlier) {
+    const Endpoint target = endpoint(fallback);
+    QJsonObject message{{"topic", target.topic},
                         {"title", tr("Reminder")},
                         {"message", reminder.text},
                         {"tags", QJsonArray{"alarm_clock"}},
@@ -351,27 +415,37 @@ void Backend::publish(const Reminder &reminder) {
 
     m_inFlight << reminder.id;
     auto hold = m_holdsAppOpen ? std::make_shared<QEventLoopLocker>() : nullptr;
-    QNetworkReply *reply = m_network.post(request("/"), QJsonDocument(message).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, hold, id = reminder.id] {
+    QNetworkReply *reply = m_network.post(request(target, "/"), QJsonDocument(message).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, hold, reminder, fallback, earlier] {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
         const bool accepted = reply->error() == QNetworkReply::NoError;
-        const QString problem = accepted ? QString() : failure(reply, body);
+        QString problem = accepted ? QString() : failure(reply, body);
+        // The first server didn't take it, for whatever reason: the second
+        // gets the same reminder, and holds it from then on.
+        if (!accepted && !fallback && hasFallback()) {
+            publish(reminder, true, problem);
+            return;
+        }
+        if (!accepted && fallback)
+            problem = earlier + "; fallback: " + problem;
         change([&](QList<Reminder> &reminders) {
             for (Reminder &item : reminders)
-                if (item.id == id) {
+                if (item.id == reminder.id) {
                     item.sent = accepted;
+                    item.fallback = accepted && fallback;
                     item.error = problem;
                 }
         });
-        finished(id);
+        finished(reminder.id);
     });
 }
 
 void Backend::cancel(const Reminder &reminder) {
     m_inFlight << reminder.id;
     auto hold = m_holdsAppOpen ? std::make_shared<QEventLoopLocker>() : nullptr;
-    QNetworkReply *reply = m_network.deleteResource(request("/" + m_topic + "/" + reminder.id));
+    const Endpoint target = endpoint(reminder.fallback);
+    QNetworkReply *reply = m_network.deleteResource(request(target, "/" + target.topic + "/" + reminder.id));
     connect(reply, &QNetworkReply::finished, this, [this, reply, hold, id = reminder.id] {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
@@ -408,21 +482,35 @@ void Backend::finished(const QString &id) {
 void Backend::sendTest() {
     if (!configured() || m_testing)
         return;
-    const QJsonObject message{{"topic", m_topic},
+    m_testing = true;
+    test(false, {});
+}
+
+// Each server set gets the test, one after the other, and the answer names
+// the ones that didn't take it.
+void Backend::test(bool fallback, const QStringList &problems) {
+    const Endpoint target = endpoint(fallback);
+    const QJsonObject message{{"topic", target.topic},
                               {"title", "Nudge"},
                               {"message", tr("Nudge can reach this topic.")},
                               {"tags", QJsonArray{"white_check_mark"}}};
-    m_testing = true;
     auto hold = m_holdsAppOpen ? std::make_shared<QEventLoopLocker>() : nullptr;
-    QNetworkReply *reply = m_network.post(request("/"), QJsonDocument(message).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, hold] {
+    QNetworkReply *reply = m_network.post(request(target, "/"), QJsonDocument(message).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, hold, fallback, target, problems] {
         reply->deleteLater();
         const QByteArray body = reply->readAll();
+        QStringList found = problems;
+        if (reply->error() != QNetworkReply::NoError)
+            found << (hasFallback() ? target.server + ": " : QString()) + failure(reply, body);
+        if (!fallback && hasFallback()) {
+            test(true, found);
+            return;
+        }
         m_testing = false;
-        if (reply->error() == QNetworkReply::NoError)
+        if (found.isEmpty())
             setNotice("testSent");
         else
-            setNotice("testFailed", failure(reply, body));
+            setNotice("testFailed", found.join("; "));
         if (!busy())
             emit idle();
     });

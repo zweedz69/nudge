@@ -543,6 +543,76 @@ private slots:
         QTRY_VERIFY(!backend.busy() && !again.busy());
     }
 
+    void fallbackServerTakesWhatTheFirstCannot() {
+        QTemporaryDir dir;
+        // A first server that is down: an address nothing listens on.
+        QTcpServer down;
+        QVERIFY(down.listen(QHostAddress::LocalHost));
+        const QString primary = "http://127.0.0.1:" + QString::number(down.serverPort());
+        down.close();
+        FakeNtfy second;
+
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        QCOMPARE(backend.saveSettings(primary, "plants", "tk_secret", true, "ntfy.example", "spare"),
+                 QString("fallbackServer"));
+        QCOMPARE(backend.saveSettings(primary, "plants", "tk_secret", true, second.url(), "my spare"),
+                 QString("fallbackTopic"));
+        QCOMPARE(backend.saveSettings(primary, "plants", "tk_secret", true, second.url(), "spare"), QString());
+        QVERIFY(backend.hasFallback());
+
+        const QString id = backend.add("Water the plants", "in 2 hours");
+        QTRY_COMPARE(first(backend).value("status").toString(), QString("scheduled"));
+        QVERIFY(first(backend).value("fallback").toBool());
+        QCOMPARE(second.requests.size(), 1);
+        QCOMPARE(second.requests.first().json().value("topic").toString(), QString("spare"));
+        QCOMPARE(second.requests.first().json().value("sequence_id").toString(), id);
+        // The first server's token is not the second's to see.
+        QVERIFY(!second.requests.first().headers.contains("authorization"));
+
+        // It is cancelled where it is held.
+        backend.remove(id);
+        QTRY_COMPARE(second.requests.size(), 2);
+        QCOMPARE(second.requests.last().method, QByteArray("DELETE"));
+        QCOMPARE(second.requests.last().path, QByteArray("/spare/" + id.toUtf8()));
+
+        // With both away, the reminder says what each of them answered.
+        second.status = 500;
+        second.answer = R"({"error":"out of order"})";
+        backend.add("Call the plumber", "in 3 hours");
+        QTRY_COMPARE(first(backend).value("status").toString(), QString("error"));
+        QVERIFY(first(backend).value("error").toString().endsWith("; fallback: out of order"));
+
+        Backend again(dir.filePath("data"), dir.filePath("config"));
+        QCOMPARE(again.fallbackTopic(), QString("spare"));
+        QTRY_VERIFY(!backend.busy());
+    }
+
+    void serverThatIsDownIsTriedAgainUntilItIsBack() {
+        QTemporaryDir dir;
+        QTcpServer down;
+        QVERIFY(down.listen(QHostAddress::LocalHost));
+        const quint16 port = down.serverPort();
+        down.close();
+
+        Backend backend(dir.filePath("data"), dir.filePath("config"));
+        backend.useDesktop("true", "true",
+                           [](const QString &, const QString &, std::function<void(const QString &)> done) { done({}); });
+        backend.setRetryInterval(100);
+        QCOMPARE(backend.saveSettings("http://127.0.0.1:" + QString::number(port), "plants", ""), QString());
+        backend.add("Water the plants", "in 2 hours");
+        // This computer still notifies, and the row says both things.
+        QTRY_COMPARE(first(backend).value("status").toString(), QString("localError"));
+        QVERIFY(!first(backend).value("error").toString().isEmpty());
+
+        // The server comes back at the same address, and nobody has to ask.
+        FakeNtfy ntfy;
+        ntfy.server.close();
+        QVERIFY(ntfy.server.listen(QHostAddress::LocalHost, port));
+        QTRY_COMPARE_WITH_TIMEOUT(first(backend).value("status").toString(), QString("both"), 10000);
+        QCOMPARE(ntfy.requests.size(), 1);
+        QTRY_VERIFY(!backend.busy());
+    }
+
     void windowFollowsRemindersAddedElsewhere() {
         // `nudge add` in a terminal changes the file under an open window.
         QTemporaryDir dir;

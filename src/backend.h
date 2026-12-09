@@ -29,6 +29,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString server READ server NOTIFY settingsChanged)
     Q_PROPERTY(QString topic READ topic NOTIFY settingsChanged)
     Q_PROPERTY(QString token READ token NOTIFY settingsChanged)
+    Q_PROPERTY(QString fallbackServer READ fallbackServer NOTIFY settingsChanged)
+    Q_PROPERTY(QString fallbackTopic READ fallbackTopic NOTIFY settingsChanged)
     Q_PROPERTY(bool configured READ configured NOTIFY settingsChanged)
     Q_PROPERTY(bool local READ local NOTIFY settingsChanged)
     Q_PROPERTY(bool silent READ silent NOTIFY settingsChanged)
@@ -46,6 +48,10 @@ public:
     QString server() const { return m_server; }
     QString topic() const { return m_topic; }
     QString token() const { return m_token; }
+    QString fallbackServer() const { return m_fallbackServer; }
+    QString fallbackTopic() const { return m_fallbackTopic; }
+    // A second ntfy server that gets a reminder the first didn't take.
+    bool hasFallback() const { return configured() && !m_fallbackServer.isEmpty() && !m_fallbackTopic.isEmpty(); }
     bool configured() const { return !m_server.isEmpty() && !m_topic.isEmpty(); }
     QString noticeKind() const { return m_noticeKind; }
     QString noticeDetail() const { return m_noticeDetail; }
@@ -67,6 +73,10 @@ public:
     // The window keeps the app running until its requests are answered, so a
     // reminder added right before closing still reaches ntfy.
     void setHoldsAppOpen(bool holds) { m_holdsAppOpen = holds; }
+    // What ntfy didn't take is offered again after this long, then after
+    // twice as long each time, up to half an hour. 0, the default, never
+    // retries by itself: a command runs once, and the tests decide.
+    void setRetryInterval(int milliseconds) { m_retryFirst = m_retryDelay = milliseconds; }
     // How far ahead the server accepts a scheduled message.
     void setDelayLimitSeconds(qint64 seconds) { m_delayLimit = seconds; }
 
@@ -79,7 +89,10 @@ public:
     // An empty answer means saved; otherwise which field is wrong.
     // An empty topic means no ntfy.
     Q_INVOKABLE QString saveSettings(const QString &server, const QString &topic, const QString &token,
-                                     bool local = true);
+                                     bool local = true, const QString &fallbackServer = {},
+                                     const QString &fallbackTopic = {});
+    // Offers ntfy again what it didn't take, if there is any such thing.
+    Q_INVOKABLE void retry();
     // Shows the desktop notification of every reminder that is due and hasn't had one.
     Q_INVOKABLE void notifyDue();
     Q_INVOKABLE void sendTest();
@@ -101,9 +114,16 @@ private:
     void arm();
     void setNotice(const QString &kind, const QString &detail = {});
     bool change(const std::function<void(QList<Reminder> &)> &edit);
-    void publish(const Reminder &reminder);
+    struct Endpoint {
+        QString server, topic, token;
+    };
+    Endpoint endpoint(bool fallback) const;
+    // earlier is why the first server didn't take it, when this is the fallback's turn.
+    void publish(const Reminder &reminder, bool fallback = false, const QString &earlier = {});
     void cancel(const Reminder &reminder);
-    QNetworkRequest request(const QString &path) const;
+    void test(bool fallback, const QStringList &problems);
+    bool owesRetry() const;
+    QNetworkRequest request(const Endpoint &endpoint, const QString &path) const;
     void finished(const QString &id);
     void armLocal();
     void disarm(const QString &id);
@@ -115,6 +135,9 @@ private:
     QString m_configFile;
     QList<Reminder> m_items;
     QString m_server, m_topic, m_token;
+    QString m_fallbackServer, m_fallbackTopic, m_fallbackToken;
+    QTimer m_retry;
+    int m_retryFirst = 0, m_retryDelay = 0;
     QString m_noticeKind, m_noticeDetail;
     QNetworkAccessManager m_network;
     QSet<QString> m_inFlight;

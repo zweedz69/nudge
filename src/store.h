@@ -16,6 +16,8 @@ struct Reminder {
     bool done = false;
     // ntfy holds a scheduled notification for it.
     bool sent = false;
+    // It was the fallback server that took it, so that is where to cancel it.
+    bool fallback = false;
     // The user removed it, and ntfy still has to be told to cancel.
     bool removed = false;
     // The desktop notification for it has been shown on this computer.

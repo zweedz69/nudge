@@ -30,6 +30,14 @@ Give the server (`https://ntfy.sh`, or your own), a topic, and an access token i
 subscribe to the same topic in the ntfy app on your phone. "Send a test" tells you whether it works. On a public
 server the topic name is the only secret, so pick one nobody would guess. Leave the topic empty for no ntfy.
 
+**When the server is down**, the reminder is kept and its row says why it wasn't sent, and that this computer
+will still notify you if that is on. An open window offers it again after a minute, then less and less often, and
+whenever you come back to the window; `nudge-sync.timer` does the same every hour.
+
+**A fallback server** is optional: a second server and topic that get any reminder the first didn't take.
+Subscribe to that topic on your phone as well. A reminder stays with whichever server took it, and is cancelled
+there. A fallback that asks for a token takes it from `"fallback_token"` in `~/.config/nudge/config.json`.
+
 Two things about ntfy shape how Nudge works:
 
 - **It schedules three days ahead at most** (the server's `message-delay-limit`). A reminder further out waits on

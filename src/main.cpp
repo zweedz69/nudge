@@ -42,6 +42,9 @@ int main(int argc, char *argv[]) {
     Backend backend;
     // Closing the window right after adding a reminder still gets it to ntfy.
     backend.setHoldsAppOpen(true);
+    // An open window offers ntfy again what it didn't take: after a minute,
+    // then less and less often.
+    backend.setRetryInterval(60 * 1000);
     // NUDGE_NO_DESKTOP keeps it from systemd and the notification service,
     // for the tests and for looking at the window with made-up reminders.
     if (!qEnvironmentVariableIsSet("NUDGE_NO_DESKTOP"))

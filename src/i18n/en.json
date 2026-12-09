@@ -16,6 +16,8 @@
   "Due: check it off": "Due: check it off",
   "Everything is checked off. Ctrl+H shows what's done.": "Everything is checked off. Ctrl+H shows what's done.",
   "F1 shows the shortcuts": "F1 shows the shortcuts",
+  "Fallback server, for when the first is down": "Fallback server, for when the first is down",
+  "Fallback topic": "Fallback topic",
   "For ntfy, give a topic and subscribe to it in the ntfy app. Leave the topic empty for no ntfy.": "For ntfy, give a topic and subscribe to it in the ntfy app. Leave the topic empty for no ntfy.",
   "Goes to ntfy closer to the time": "Goes to ntfy closer to the time",
   "Keep": "Keep",
@@ -48,8 +50,10 @@
   "The reminders couldn't be saved to %1": "The reminders couldn't be saved to %1",
   "The server is an address like https://ntfy.sh": "The server is an address like https://ntfy.sh",
   "The settings couldn't be saved": "The settings couldn't be saved",
+  "This computer and ntfy, through the fallback server, will notify you": "This computer and ntfy, through the fallback server, will notify you",
   "This computer will notify you": "This computer will notify you",
   "This computer will notify you; goes to ntfy closer to the time": "This computer will notify you; goes to ntfy closer to the time",
+  "This computer will notify you; not sent to ntfy: %1": "This computer will notify you; not sent to ntfy: %1",
   "Today": "Today",
   "Tomorrow": "Tomorrow",
   "Topic": "Topic",
@@ -60,5 +64,6 @@
   "ntfy and this computer will notify you": "ntfy and this computer will notify you",
   "ntfy couldn't be reached: %1": "ntfy couldn't be reached: %1",
   "ntfy didn't cancel the notification, so it may still arrive: %1": "ntfy didn't cancel the notification, so it may still arrive: %1",
-  "ntfy will notify you": "ntfy will notify you"
+  "ntfy will notify you": "ntfy will notify you",
+  "ntfy will notify you, through the fallback server": "ntfy will notify you, through the fallback server"
 }

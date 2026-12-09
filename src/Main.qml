@@ -53,10 +53,13 @@ ApplicationWindow {
         switch (reminder.status) {
         case "done": return qsTr("Done")
         case "due": return qsTr("Due: check it off")
-        case "scheduled": return qsTr("ntfy will notify you")
+        case "scheduled": return reminder.fallback ? qsTr("ntfy will notify you, through the fallback server")
+                                                   : qsTr("ntfy will notify you")
         case "waiting": return qsTr("Goes to ntfy closer to the time")
         case "local": return qsTr("This computer will notify you")
-        case "both": return qsTr("ntfy and this computer will notify you")
+        case "both": return reminder.fallback ? qsTr("This computer and ntfy, through the fallback server, will notify you")
+                                              : qsTr("ntfy and this computer will notify you")
+        case "localError": return qsTr("This computer will notify you; not sent to ntfy: %1").arg(reminder.error)
         case "localWaiting": return qsTr("This computer will notify you; goes to ntfy closer to the time")
         case "unconfigured": return qsTr("Nothing is set up to notify you")
         default: return qsTr("Not sent: %1").arg(reminder.error)
@@ -111,6 +114,10 @@ ApplicationWindow {
         if (selectedIndex >= 0)
             removal.open()
     }
+
+    // Coming back to the window is a good moment to offer ntfy again what
+    // it didn't take while the server was away.
+    onActiveChanged: if (active) backend.retry()
 
     // The window is typed into, so nothing is on a bare key.
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
@@ -312,9 +319,9 @@ ApplicationWindow {
                                     wrapMode: Text.Wrap
                                     font.pixelSize: 12
                                     text: qsTr("%1 · %2").arg(win.whenLabel(row.modelData.when)).arg(win.statusLabel(row.modelData))
-                                    color: row.modelData.status === "error" || row.modelData.status === "unconfigured" ? win.warning
+                                    color: ["error", "localError", "unconfigured"].includes(row.modelData.status) ? win.warning
                                          : row.modelData.status === "due" ? theme.accent : theme.foreground
-                                    opacity: ["error", "unconfigured", "due"].includes(row.modelData.status) ? 1 : 0.6
+                                    opacity: ["error", "localError", "unconfigured", "due"].includes(row.modelData.status) ? 1 : 0.6
                                 }
                             }
                             PlainButton {
@@ -478,7 +485,8 @@ ApplicationWindow {
         property string problem: ""
 
         function save() {
-            problem = backend.saveSettings(serverField.text, topicField.text, tokenField.text, localBox.checked)
+            problem = backend.saveSettings(serverField.text, topicField.text, tokenField.text, localBox.checked,
+                                           fallbackServerField.text, fallbackTopicField.text)
             return problem === ""
         }
 
@@ -488,6 +496,8 @@ ApplicationWindow {
             topicField.text = backend.topic
             tokenField.text = backend.token
             localBox.checked = backend.local
+            fallbackServerField.text = backend.fallbackServer
+            fallbackTopicField.text = backend.fallbackTopic
             if (backend.topic === "")
                 topicField.forceActiveFocus()
             else
@@ -495,7 +505,18 @@ ApplicationWindow {
         }
         onClosed: whatField.forceActiveFocus()
 
-        contentItem: ColumnLayout {
+        // Taller than a short window, so it scrolls inside one.
+        contentItem: Flickable {
+            implicitWidth: settingsColumn.implicitWidth
+            implicitHeight: Math.min(settingsColumn.implicitHeight, win.height - 96)
+            contentHeight: settingsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+
+        ColumnLayout {
+            id: settingsColumn
+            width: parent.width
             spacing: 12
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
@@ -542,14 +563,31 @@ ApplicationWindow {
                 Material.roundedScale: theme.radius
                 onAccepted: if (settings.save()) settings.close()
             }
+            TextField {
+                id: fallbackServerField
+                objectName: "fallbackServerField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Fallback server, for when the first is down")
+                inputMethodHints: Qt.ImhUrlCharactersOnly
+                Material.roundedScale: theme.radius
+                onAccepted: if (settings.save()) settings.close()
+            }
+            TextField {
+                id: fallbackTopicField
+                objectName: "fallbackTopicField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Fallback topic")
+                Material.roundedScale: theme.radius
+                onAccepted: if (settings.save()) settings.close()
+            }
             Label {
                 objectName: "settingsMessage"
                 Layout.preferredWidth: 380
                 wrapMode: Text.Wrap
                 visible: text !== ""
                 color: settings.problem !== "" || backend.noticeKind === "testFailed" ? win.warning : theme.accent
-                text: settings.problem === "server" ? qsTr("The server is an address like https://ntfy.sh")
-                    : settings.problem === "topic" ? qsTr("A topic is letters, digits, dashes and underscores, with no spaces")
+                text: settings.problem === "server" || settings.problem === "fallbackServer" ? qsTr("The server is an address like https://ntfy.sh")
+                    : settings.problem === "topic" || settings.problem === "fallbackTopic" ? qsTr("A topic is letters, digits, dashes and underscores, with no spaces")
                     : settings.problem === "write" ? qsTr("The settings couldn't be saved")
                     : backend.noticeKind === "testSent" || backend.noticeKind === "testFailed" ? win.noticeLabel() : ""
             }
@@ -574,6 +612,7 @@ ApplicationWindow {
                     onClicked: if (settings.save()) settings.close()
                 }
             }
+        }
         }
     }
 }
