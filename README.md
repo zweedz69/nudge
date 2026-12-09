@@ -62,6 +62,17 @@ Two things about ntfy shape how Nudge works:
 - **Cancelling a scheduled notification needs ntfy 2.16 or newer.** On an older server Nudge says that the
   notification may still arrive.
 
+## In the Omarchy bar
+
+[omarchy-nudge](https://github.com/zweedz69/omarchy-nudge) is Nudge as an Omarchy shell plugin: a bell in the bar
+that opens a panel to add reminders and check them off. With this app installed it shows the same reminders and
+leaves the notifying to the app; without it, it keeps its own.
+
+```sh
+omarchy plugin add https://github.com/zweedz69/omarchy-nudge.git --enable
+omarchy bar put zack.nudge --section right
+```
+
 ## Shortcuts
 
 The keys are vim's: the window opens ready to type, `Esc` leaves the fields for the single keys, and `Esc` again or `i` goes back.
@@ -89,6 +100,7 @@ These need no display, take `--json`, and exit 1 with the reason on stderr when 
 nudge add "Water the plants" --when "tomorrow at 8am"
 nudge list            # --all includes the done ones
 nudge done <id>
+nudge undo <id>       # put a checked-off reminder back
 nudge rm <id>
 nudge sync            # set this computer's timers, hand reminders to ntfy
 nudge notify          # show the desktop notification of what is due

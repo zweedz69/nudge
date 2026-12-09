@@ -17,6 +17,7 @@ const char usage[] = "Usage:\n"
                      "  nudge add <text> --when <when>      Add a reminder: --when \"tomorrow at 8am\"\n"
                      "  nudge list [--all]                  Reminders to come; --all includes the done ones\n"
                      "  nudge done <id>                     Check a reminder off\n"
+                     "  nudge undo <id>                     Put a checked-off reminder back\n"
                      "  nudge rm <id>                       Remove a reminder and cancel its notification\n"
                      "  nudge sync                          Set this computer's timers, and hand reminders to ntfy\n"
                      "  nudge notify                        Show the desktop notification of what is due\n"
@@ -134,14 +135,14 @@ int Cli::run(int argc, char *argv[]) {
         return 0;
     }
 
-    if (command == "done" || command == "rm") {
+    if (command == "done" || command == "undo" || command == "rm") {
         const QString id = arguments.value(0);
         if (find(backend, id).isEmpty())
             return fail("no reminder has the id \"" + id + "\"; see nudge list");
-        if (command == "done")
-            backend.setDone(id, true);
-        else
+        if (command == "rm")
             backend.remove(id);
+        else
+            backend.setDone(id, command == "done");
         settle(app, backend);
         if (backend.noticeKind() == "cancelFailed")
             return fail("ntfy didn't cancel the notification, so it may still arrive: " + backend.noticeDetail());

@@ -695,6 +695,10 @@ private slots:
         QCOMPARE(run({"done", id}), 0);
         QCOMPARE(run({"list", "--json"}, &out), 0);
         QVERIFY(QJsonDocument::fromJson(out).array().isEmpty());
+        // Checked off by mistake, it can be put back.
+        QCOMPARE(run({"undo", id}), 0);
+        QCOMPARE(run({"list", "--json"}, &out), 0);
+        QCOMPARE(QJsonDocument::fromJson(out).array().size(), 1);
         QCOMPARE(run({"rm", id}), 0);
         QCOMPARE(run({"list", "--all", "--json"}, &out), 0);
         QVERIFY(QJsonDocument::fromJson(out).array().isEmpty());
