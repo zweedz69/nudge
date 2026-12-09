@@ -11,6 +11,21 @@ language the window is in.
 
 `Ctrl+,` chooses how you are notified. Out of the box it is on this computer only, with no ntfy and no account.
 
+## Installing
+
+Nudge runs on Linux with systemd. Paste this into a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zweedz69/nudge/master/install.sh | bash
+```
+
+Or run `./install.sh` from a copy of this repository.
+
+That installs what the build needs (with pacman, apt, dnf or zypper, asking for your password), builds Nudge,
+puts it under `~/.local` and in the app launcher, and turns on `nudge-sync.timer`. It needs Qt 6.5 or newer, so
+Arch, Fedora, Debian 13 and the like; Ubuntu 24.04's Qt is too old. `./install.sh --uninstall` takes it out again
+and keeps your reminders.
+
 ## On this computer
 
 Each reminder gets a systemd user timer for its moment, which shows a desktop notification whether or not the
