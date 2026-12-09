@@ -49,12 +49,12 @@ Two things about ntfy shape how Nudge works:
 
 ## Shortcuts
 
-The keys are vim's: the window opens ready to type, `Esc` leaves the fields for the single keys, and `i` goes back.
+The keys are vim's: the window opens ready to type, `Esc` leaves the fields for the single keys, and `Esc` again or `i` goes back.
 
 | Key | Action |
 | --- | --- |
 | `Enter` | Add the reminder |
-| `Esc` | Stop typing, to use the single keys |
+| `Esc` | Switch between typing and the single keys |
 | `j` `k` | Move through the reminders |
 | `Ctrl+J` `Ctrl+K` | The same, while typing |
 | `g` `G` | Go to the first or last reminder |

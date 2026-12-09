@@ -44,7 +44,7 @@
   "Set up": "Sæt op",
   "Show or hide the shortcuts": "Vis eller skjul genvejene",
   "Show or hide what's done": "Vis eller skjul det klarede",
-  "Stop typing, to use the single keys": "Stop med at skrive for at bruge enkelttasterne",
+  "Switch between typing and the single keys": "Skift mellem at skrive og enkelttasterne",
   "Test notification sent.": "Testnotifikation sendt.",
   "That isn't a time to come that Nudge can read": "Det er ikke et kommende tidspunkt, Nudge kan læse",
   "The desktop notification couldn't be scheduled, so it only shows while Nudge is open: %1": "Skrivebordsnotifikationen kunne ikke planlægges, så den vises kun, mens Nudge er åben: %1",

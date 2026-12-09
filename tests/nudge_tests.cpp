@@ -958,6 +958,18 @@ private slots:
         QTRY_VERIFY(window->findChild<QObject *>("help")->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!window->findChild<QObject *>("help")->property("visible").toBool());
+        // Escape again goes back to the field that was left, and out once more.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(what->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QVERIFY(when->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!when->hasActiveFocus());
+        QTest::keyClick(window, 'j');
+        QCOMPARE(when->property("text").toString(), QString());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(when->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
         // i goes back to typing, and isn't typed itself.
         QTest::keyClick(window, 'i');
         QVERIFY(what->hasActiveFocus());

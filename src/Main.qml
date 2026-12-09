@@ -35,9 +35,10 @@ ApplicationWindow {
     readonly property double parsed: backend.parseWhen(whenField.text)
     readonly property bool dialogOpen: help.opened || settings.opened || removal.opened
     // As in vim, the window is either typed into or driven by single keys:
-    // Escape leaves the fields, and i goes back to them.
+    // Escape leaves the fields, and Escape again or i goes back to them.
     readonly property bool typing: whatField.activeFocus || whenField.activeFocus
     readonly property bool singleKeys: !typing && !dialogOpen
+    property Item fieldLeft: whatField
 
     function whenLabel(ms) {
         // Read so the label is written again when the language changes.
@@ -154,7 +155,20 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+K"; enabled: !win.dialogOpen; onActivated: win.select(-1) }
 
     // The single keys, once Escape has left the fields.
-    Shortcut { sequence: "Escape"; enabled: win.typing && !win.dialogOpen; onActivated: list.forceActiveFocus() }
+    // Escape goes back and forth: out of the fields to the list, and from
+    // the list back into the field that was left.
+    Shortcut {
+        sequence: "Escape"
+        enabled: !win.dialogOpen
+        onActivated: {
+            if (win.typing) {
+                win.fieldLeft = whenField.activeFocus ? whenField : whatField
+                list.forceActiveFocus()
+            } else {
+                win.fieldLeft.forceActiveFocus()
+            }
+        }
+    }
     Shortcut { sequence: "J"; enabled: win.singleKeys; onActivated: win.select(1) }
     Shortcut { sequence: "K"; enabled: win.singleKeys; onActivated: win.select(-1) }
     Shortcut { sequence: "G"; enabled: win.singleKeys; onActivated: win.selectAt(0) }
@@ -422,7 +436,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Enter", action: qsTr("Add the reminder") },
-                    { keys: "Esc", action: qsTr("Stop typing, to use the single keys") },
+                    { keys: "Esc", action: qsTr("Switch between typing and the single keys") },
                     { keys: "j  k", action: qsTr("Move through the reminders") },
                     { keys: "Ctrl+J  Ctrl+K", action: qsTr("The same, while typing") },
                     { keys: "g  G", action: qsTr("Go to the first or last reminder") },
